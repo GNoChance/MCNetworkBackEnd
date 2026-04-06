@@ -1,6 +1,6 @@
 # MCNetwork — Backend
 
-Stack : Java 21 · Spring Boot 3.2 · MySQL · JWT
+Stack : Java 21 · Spring Boot 3.2 · MySQL · JWT · Microsoft OAuth2
 
 ## Prérequis
 
@@ -10,24 +10,44 @@ Stack : Java 21 · Spring Boot 3.2 · MySQL · JWT
 
 ## Configuration
 
-Edite `src/main/resources/application.properties` et remplace les `CHANGE_ME` :
+Crée `src/main/resources/application.properties` (non versionné) avec les valeurs suivantes :
 
-| Clé | Description |
-|-----|-------------|
-| `spring.datasource.password` | Ton mot de passe MySQL |
-| `jwt.secret` | Clé secrète JWT (min 32 chars) |
-| `microsoft.client-id` | App ID depuis Azure Portal |
-| `microsoft.client-secret` | Secret depuis Azure Portal |
+```properties
+# Serveur
+server.port=8080
 
-## Créer l'app Microsoft Azure
+# MySQL
+spring.datasource.url=jdbc:mysql://localhost:3306/mcnetwork?createDatabaseIfNotExist=true&useSSL=false&serverTimezone=UTC
+spring.datasource.username=root
+spring.datasource.password=TON_MOT_DE_PASSE
 
-1. Va sur https://portal.azure.com
-2. App registrations → New registration
-3. Name : MCNetwork
-4. Supported account types : Personal Microsoft accounts only
-5. Redirect URI : `http://localhost:8080/api/auth/callback`
-6. Copie le **Application (client) ID** → `microsoft.client-id`
-7. Certificates & secrets → New client secret → copie la valeur → `microsoft.client-secret`
+# JPA
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.show-sql=false
+spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.MySQL8Dialect
+
+# JWT
+jwt.secret=UNE_CLE_HEX_128_CHARS   # générer : openssl rand -hex 64
+jwt.expiration=86400000
+
+# Microsoft OAuth2
+microsoft.client-id=TON_CLIENT_ID
+microsoft.client-secret=TON_CLIENT_SECRET
+microsoft.redirect-uri=http://localhost:8080/api/auth/callback
+microsoft.tenant-id=consumers
+
+# Frontend
+frontend.url=http://localhost:5173
+cors.allowed-origins=http://localhost:5173
+```
+
+## Créer l'app Azure
+
+1. [portal.azure.com](https://portal.azure.com) → **App registrations** → New registration
+2. Supported account types : **Personal Microsoft accounts only**
+3. Redirect URI (type Web) : `http://localhost:8080/api/auth/callback`
+4. **Overview** → copie l'*Application (client) ID* → `microsoft.client-id`
+5. **Certificates & secrets** → New client secret → copie la valeur → `microsoft.client-secret`
 
 ## Lancer
 
@@ -37,10 +57,31 @@ Edite `src/main/resources/application.properties` et remplace les `CHANGE_ME` :
 
 API disponible sur `http://localhost:8080`
 
+## Flux d'authentification
+
+```
+GET /api/auth/microsoft
+    → redirection Microsoft login
+    → Xbox Live → XSTS → Minecraft token
+    → GET /minecraft/profile  (UUID + skin)
+    → JWT interne généré
+GET /api/auth/callback?token=...&username=...&uuid=...
+```
+
+Les erreurs retournées au frontend via `?error=` :
+
+| Code | Cause |
+|---|---|
+| `no_minecraft` | Le compte ne possède pas Minecraft Java |
+| `no_xbox` | Aucun profil Xbox Live associé |
+| `child_account` | Consentement parental requis |
+| `invalid_code` | Code OAuth expiré ou invalide |
+| `oauth_denied` | Connexion refusée par l'utilisateur |
+
 ## Endpoints
 
 | Méthode | Route | Auth | Description |
-|---------|-------|------|-------------|
+|---|---|---|---|
 | GET | `/api/auth/microsoft` | Non | Redirige vers Microsoft OAuth2 |
 | GET | `/api/auth/callback` | Non | Callback Microsoft |
 | GET | `/api/player/me` | JWT | Profil du joueur connecté |
@@ -52,20 +93,21 @@ API disponible sur `http://localhost:8080`
 ```
 src/main/java/com/mcnetwork/
 ├── config/
-│   ├── DataInitializer.java   # Seed 12 serveurs au démarrage
-│   ├── SecurityConfig.java    # Config Spring Security + CORS
-│   └── WebClientConfig.java   # Bean WebClient
+│   ├── DataInitializer.java       # Seed serveurs au démarrage
+│   ├── SecurityConfig.java        # Spring Security + CORS
+│   └── WebClientConfig.java       # Bean WebClient
 ├── controller/
-│   ├── AuthController.java    # OAuth2 Microsoft
+│   ├── AuthController.java        # OAuth2 Microsoft
 │   ├── PlayerController.java
 │   ├── ServerController.java
 │   └── HistoryController.java
-├── dto/                       # Objets de transfert API
-├── model/                     # Entités JPA
-├── repository/                # Interfaces Spring Data
+├── dto/
+├── model/
+├── repository/
 ├── security/
-│   ├── JwtService.java        # Génération/validation JWT
-│   └── JwtAuthFilter.java     # Filtre HTTP
+│   ├── JwtService.java            # Génération / validation JWT
+│   └── JwtAuthFilter.java         # Filtre HTTP
 └── service/
-    └── MicrosoftAuthService.java  # Flow OAuth2 complet
+    ├── MicrosoftAuthService.java  # Flow OAuth2 complet
+    └── MinecraftAuthException.java
 ```
